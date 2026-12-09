@@ -37,3 +37,21 @@ users = [
 result = sorted(users, key = lambda x : x["age"])
 
 print(result)
+
+
+# t = [1, 2, 3]
+# t1 = [4, 5, 6]
+
+# t.append(t1)
+# print(t) 
+
+# t = [1, 2, 3]
+# t1 = [4, 5, 6]
+# t3 = "ABC"
+# t.extend(t1)
+# t.extend(t3)
+# t.append(t3)
+# print(t) 
+
+t1 = (1, )
+print(type(t1))
