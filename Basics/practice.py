@@ -55,3 +55,12 @@ print(result)
 
 t1 = (1, )
 print(type(t1))
+
+x = 10
+
+def outer():
+    global x
+    def inner():
+        print(x)
+    return inner()
+
