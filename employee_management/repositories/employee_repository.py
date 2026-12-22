@@ -3,6 +3,8 @@ from sqlalchemy.orm import Session
 
 from ..models.db_employee import EmployeeDB
 
+from sqlalchemy import insert, select
+
 # contains all the actual database operations using the ALChemy
 class EmployeeRepository:
 
@@ -48,16 +50,50 @@ class EmployeeRepository:
 
         return True
     
-    def bulk_create(self, db: Session, employees_data: list[dict]):
-        employees = [
-            EmployeeDB(**item) for item in employees_data
-        ]
+    # def bulk_create(self, db: Session, employees_data: list[dict]):
+    #     employees = [
+    #         EmployeeDB(**item) for item in employees_data # **refers to dictionary unpacking used for the SQLALchemy model to convert it as a db model to upload the data into the db side.
+    #     ]
 
-        db.add_all(employees)
-        db.commit()
+    #     db.add_all(employees)
+    #     db.commit()
 
-        for employee in employees:
-            db.refresh(employee)
+    #     for employee in employees:
+    #         db.refresh(employee)
 
-        return employees
+    #     return employees
 
+
+    def bulk_create(
+        self,
+        db: Session,
+        employees_data: list[dict]
+    ) -> int:
+
+        if not employees_data:
+            return 0
+
+        db.execute(
+            insert(EmployeeDB), # insert statement targetting employees table then the execute runs the command because insert creates the command.
+            employees_data
+        )
+
+        return len(employees_data)
+    
+    # duplicate contact retreieveing without overload and easy direct approach
+    def get_existing_phones(
+        self,
+        db: Session,
+        phones: list[str]
+    ) -> set[str]:
+
+        if not phones:
+            return set()
+
+        statement = select(EmployeeDB.phone).where(
+            EmployeeDB.phone.in_(phones) # direct query to select all phones in the employees table with the provided phone numbers
+        )
+
+        result = db.execute(statement) # execute the statement to get the results.
+
+        return set(result.scalars().all()) # .scalars() returns all rows as scalar values and .all() returns all rows. scalars() extracts the first selected value from each result row.

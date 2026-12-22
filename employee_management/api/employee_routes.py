@@ -1,7 +1,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-
+from sqlalchemy.exc import SQLAlchemyError
 from fastapi import UploadFile, File
 
 from ..database import get_db
@@ -16,6 +16,7 @@ from ..schemas.employee_schema import (
 #group related endpoints
 router = APIRouter(prefix="/employees", tags=["Employees"])
 service = EmployeeService()
+MAX_FILE_SIZE = 10 * 1024 * 1024 # maximum csv file size should be uploaded not more than that
 
 
 @router.get("/", response_model=list[EmployeeResponse])
@@ -61,26 +62,47 @@ def delete_employee(employee_id: int, db: Session = Depends(get_db)):
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error))
 
-
+# uses the library for reading the file and then 
 @router.post("/upload-csv")
-async def upload_employees_csv(
+def upload_employees_csv(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
-    if not file.filename.lower().endswith(".csv"):
+    # filename -> name, content_type -> report content type, size -> file size, file -> bin file
+    if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(
             status_code=400,
             detail="Please upload a CSV file"
         )
 
-    content = await file.read()
+    if file.size == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="CSV file is empty"
+        )
+
+    if file.size is not None and file.size > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=413, # error code for 
+            detail="File size must not exceed 10 MiB"
+        )
 
     try:
-        employees = service.upload_csv(db, content)
-        return {
-            "message": "Employees uploaded successfully",
-            "total_inserted": len(employees)
-        }
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error))
 
+        file.file.seek(0) # move pointer to the starting of the file
+
+        return service.upload_csv(db, file.file) # decodes incrementally instead of a=passing complete file
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except SQLAlchemyError:
+
+        raise HTTPException(
+            status_code=500,
+            detail="Database error. CSV import rolled back."
+        )
