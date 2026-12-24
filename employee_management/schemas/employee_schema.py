@@ -38,6 +38,14 @@ class EmployeeCreate(EmployeeBase):
     salary: int = Field(gt=0)
     phone: str = Field(min_length=10, max_length=10)
 
+
+class EmployeeUserLink(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: int = Field(gt=0)
+
+
+
 # updating an exisiting employee
 class EmployeeUpdate(EmployeeBase):
 
@@ -71,6 +79,7 @@ class EmployeeUpdate(EmployeeBase):
 
         return self
 
+
 # decides what an API will responds as a structure
 class EmployeeResponse(BaseModel):
     id: int
@@ -79,3 +88,23 @@ class EmployeeResponse(BaseModel):
     phone: str
 
     model_config = ConfigDict(from_attributes=True) # we get response as SQLAlchemy model so this will allow it to read the fields from object attributes and convert them
+
+
+class EmployeeLinkResponse(EmployeeResponse):
+    user_id: int
+
+class ManagerAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    manager_id: int = Field(gt=0)
+
+
+class ManagerAssignmentResponse(EmployeeResponse):
+    manager_id: int
+
+class EmployeePublicResponse(BaseModel):
+    id: int
+    name: str
+    phone: str
+
+    model_config = ConfigDict(from_attributes=True)

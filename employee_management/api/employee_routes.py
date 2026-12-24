@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 from fastapi import UploadFile, File
-
+from .dependencies import require_roles
 from ..database import get_db
 from ..services.employee_service import EmployeeService
 from ..schemas.employee_schema import (
@@ -11,6 +11,21 @@ from ..schemas.employee_schema import (
     EmployeeUpdate,
     EmployeeResponse
 )
+from ..schemas.employee_schema import (
+    ManagerAssignment,
+    ManagerAssignmentResponse
+)
+from ..schemas.employee_schema import (
+    EmployeeUserLink,
+    EmployeeLinkResponse
+)
+from ..models.db_user import UserDB
+from ..schemas.employee_schema import EmployeePublicResponse
+from .dependencies import require_roles, check_employee_access
+from .dependencies import get_current_user
+from sqlalchemy.ext.asyncio import AsyncSession
+from ..database import get_async_db
+from sqlalchemy.exc import SQLAlchemyError
 
 #used to organize the path operations for shared parameters and specific paths like employees, tasks.
 #group related endpoints
@@ -62,6 +77,50 @@ def delete_employee(employee_id: int, db: Session = Depends(get_db)):
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error))
 
+# Async function for concurrent csv batches read and write
+@router.post(
+    "/upload-csv-async",
+    dependencies=[Depends(require_roles("admin", "hr"))]
+)
+async def upload_employee_csv_async(
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_async_db)
+):
+
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only CSV files are allowed"
+        )
+
+    if file.size is not None and file.size > 10 * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail="File size must not exceed 10 MB"
+        )
+
+    try:
+
+        await file.seek(0)
+
+        return await service.upload_csv_async(
+            db, file.file
+        )
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except SQLAlchemyError:
+
+        raise HTTPException(
+            status_code=500,
+            detail="Database error during CSV upload"
+        )
+
 # uses the library for reading the file and then 
 @router.post("/upload-csv")
 def upload_employees_csv(
@@ -106,3 +165,131 @@ def upload_employees_csv(
             status_code=500,
             detail="Database error. CSV import rolled back."
         )
+
+@router.patch(
+    "/{employee_id}/link-user",
+    response_model=EmployeeLinkResponse,
+    dependencies=[Depends(require_roles("admin"))]
+)
+def link_user(
+    employee_id: int,
+    link_data: EmployeeUserLink,
+    db: Session = Depends(get_db)
+):
+    try:
+        return service.link_user(
+            db,
+            employee_id,
+            link_data.user_id
+        )
+
+    except ValueError as exc:
+        if str(exc) in ("Employee not found", "User not found"):
+            status_code = 404
+        else:
+            status_code = 409
+
+        raise HTTPException(
+            status_code=status_code,
+            detail=str(exc)
+        ) from exc
+
+@router.patch(
+    "/{employee_id}/assign-manager",
+    response_model=ManagerAssignmentResponse,
+    dependencies=[Depends(require_roles("admin", "hr"))]
+)
+def assign_manager(
+    employee_id: int,
+    data: ManagerAssignment,
+    db: Session = Depends(get_db)
+):
+    try:
+        return service.assign_manager(
+            db, employee_id, data.manager_id
+        )
+
+    except ValueError as exc:
+        status_code = 404 if str(exc) in (
+            "Employee not found",
+            "Manager not found"
+        ) else 400
+
+        raise HTTPException(
+            status_code=status_code,
+            detail=str(exc)
+        ) from exc
+
+
+@router.get(
+    "/",
+    response_model=list[EmployeePublicResponse]
+)
+def get_employees(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(
+        require_roles(
+            "admin", "hr", "manager", "developer", "tester"
+        )
+    )
+):
+    return service.get_visible_employees(db, current_user)
+
+
+@router.get(
+    "/{employee_id}",
+    response_model=EmployeePublicResponse
+)
+def get_employee(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(
+        require_roles(
+            "admin", "hr", "manager", "developer", "tester"
+        )
+    )
+):
+    roles = {role.name for role in current_user.roles}
+
+    if not roles.intersection({"admin", "hr"}):
+        check_employee_access(
+            db, current_user, employee_id, allow_self=True
+        )
+
+    employee = service.repository.get_by_id(db, employee_id)
+
+    if employee is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Employee not found"
+        )
+
+    return employee
+
+
+@router.get(
+    "/{employee_id}/details",
+    response_model=EmployeeResponse
+)
+def get_employee_details(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user)
+):
+    employee = service.repository.get_by_id(db, employee_id)
+
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found")
+
+    roles = {role.name for role in current_user.roles}
+
+    if (
+        roles.intersection({"admin", "hr"})
+        or employee.user_id == current_user.id
+    ):
+        return employee
+
+    raise HTTPException(
+        status_code=403,
+        detail="Insufficient permissions"
+    )

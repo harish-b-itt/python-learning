@@ -1,4 +1,5 @@
-
+from .auth_routes import router as auth_router
+from .user_routes import router as user_router
 # from fastapi import FastAPI, status
 # from pydantic import BaseModel, Field # validation library used for validation of incoming request body
 
@@ -141,3 +142,5 @@ app = FastAPI(
 # registers the routers we defined for emp and tasks
 app.include_router(employee_router)
 app.include_router(task_router)
+app.include_router(auth_router)
+app.include_router(user_router)

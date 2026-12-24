@@ -97,3 +97,19 @@ class EmployeeRepository:
         result = db.execute(statement) # execute the statement to get the results.
 
         return set(result.scalars().all()) # .scalars() returns all rows as scalar values and .all() returns all rows. scalars() extracts the first selected value from each result row.
+
+    def get_by_user_id(
+        self, db: Session, user_id: int
+    ) -> EmployeeDB | None:
+
+        return db.query(EmployeeDB).filter(
+            EmployeeDB.user_id == user_id
+        ).first()
+    
+    def get_team_members(
+        self, db: Session, manager_id: int
+    ) -> list[EmployeeDB]:
+
+        return db.query(EmployeeDB).filter(
+            EmployeeDB.manager_id == manager_id
+        ).all()

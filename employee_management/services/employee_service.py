@@ -2,12 +2,16 @@
 import csv
 import io
 import time
+import asyncio
 
+from sqlalchemy.ext.asyncio import AsyncSession
+from ..repositories.async_employee_repository import AsyncEmployeeRepository
 from typing import BinaryIO
-
+from ..models.db_user import UserDB
 from sqlalchemy.orm import Session
 from pydantic import ValidationError
-
+from sqlalchemy.exc import IntegrityError
+from ..repositories.user_repository import UserRepository
 from ..repositories.employee_repository import EmployeeRepository
 from ..schemas.employee_schema import EmployeeCreate
 #Buisness logic of application lives here
@@ -16,8 +20,10 @@ class EmployeeService:
 
     BATCH_SIZE = 500
     MAX_ERRORS = 100
+
     def __init__(self):
         self.repository = EmployeeRepository()
+        self.async_repository = AsyncEmployeeRepository()
 
     def get_employees(self, db: Session):
         return self.repository.get_all(db)
@@ -50,6 +56,187 @@ class EmployeeService:
         return {"message": "Employee deleted successfully"}
     
 
+    def link_user(
+        self, db: Session, employee_id: int, user_id: int
+    ):
+
+        employee = self.repository.get_by_id(db, employee_id)
+
+        if employee is None:
+            raise ValueError("Employee not found")
+
+        user = UserRepository().get_by_id(db, user_id)
+
+        if user is None:
+            raise ValueError("User not found")
+
+        if not user.is_active:
+            raise ValueError("User account is inactive")
+
+        if employee.user_id == user_id:
+            return employee
+
+        if employee.user_id is not None:
+            raise ValueError("Employee already has a linked account")
+
+        existing_employee = self.repository.get_by_user_id(
+            db, user_id
+        )
+
+        if existing_employee is not None:
+            raise ValueError("User is already linked to another employee")
+
+        employee.user_id = user_id
+
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise ValueError("Account linking conflict") from exc
+
+        db.refresh(employee)
+
+        return employee
+
+    # async function which read the csv file concurrently usning the async keyword
+    async def upload_csv_async(
+        self, db: AsyncSession, file: BinaryIO
+    ):
+
+        start_time = time.perf_counter()
+
+        total_records = 0
+        inserted_records = 0
+        invalid_records = 0
+        duplicate_records = 0
+        batches_processed = 0
+
+        errors = []
+
+        try:
+
+            with io.TextIOWrapper(
+                file,
+                encoding="utf-8-sig",
+                newline=""
+            ) as csv_file:
+
+                reader = csv.DictReader(
+                    csv_file,
+                    strict=True
+                )
+
+                required_columns = {
+                    "name", "salary", "phone"
+                }
+
+                headers = reader.fieldnames
+
+                if not headers or not required_columns.issubset(headers):
+                    raise ValueError(
+                        "CSV must contain name, salary and phone columns"
+                    )
+
+                if len(headers) != len(set(headers)):
+                    raise ValueError(
+                        "CSV contains duplicate column names"
+                    )
+
+                batches = self._read_batches(reader)
+
+                while True:
+
+                    batch = await asyncio.to_thread(
+                        next, batches, None
+                    )
+
+                    if batch is None:
+                        break
+
+                    batches_processed += 1
+                    total_records += len(batch)
+
+                    valid_records, invalid_count = (
+                        await asyncio.to_thread(
+                            self._validate_batch,
+                            batch,
+                            errors
+                        )
+                    )
+
+                    invalid_records += invalid_count
+
+                    unique_records, duplicate_count = (
+                        await self._remove_duplicates_async(
+                            db, valid_records, errors
+                        )
+                    )
+
+                    duplicate_records += duplicate_count
+
+                    inserted_records += (
+                        await self.async_repository.bulk_create(
+                            db, unique_records
+                        )
+                    )
+
+                if total_records == 0:
+                    raise ValueError(
+                        "CSV contains no employee records"
+                    )
+
+            await db.commit()
+
+        except UnicodeDecodeError:
+
+            await db.rollback()
+
+            raise ValueError(
+                "CSV must use UTF-8 encoding"
+            )
+
+        except csv.Error as error:
+
+            await db.rollback()
+
+            raise ValueError(
+                f"Invalid CSV format: {error}"
+            )
+
+        except BaseException:
+
+            await db.rollback()
+            raise
+
+        execution_time = time.perf_counter() - start_time
+
+        failed_records = invalid_records + duplicate_records
+
+        if failed_records == 0:
+            status = "success"
+
+        elif inserted_records == 0:
+            status = "failed"
+
+        else:
+            status = "partial_success"
+
+        return {
+            "status": status,
+            "total_records": total_records,
+            "inserted_records": inserted_records,
+            "invalid_records": invalid_records,
+            "duplicate_records": duplicate_records,
+            "failed_records": failed_records,
+            "batch_size": self.BATCH_SIZE,
+            "batches_processed": batches_processed,
+            "execution_time_seconds": round(execution_time, 4),
+            "records_per_second": round(
+                total_records / execution_time, 2
+            ) if execution_time > 0 else 0,
+            "errors_truncated": failed_records > len(errors),
+            "errors": errors
+        }
     # bathc processing core function for csv processing.
     def upload_csv(self, db: Session, file: BinaryIO):
 
@@ -253,6 +440,33 @@ class EmployeeService:
             db, phones
         )
 
+        return self._filter_duplicates(
+            valid_records, existing_phones, errors
+        )
+
+
+    async def _remove_duplicates_async(
+        self, db, valid_records, errors
+    ):
+
+        phones = [
+            employee["phone"]
+            for _, employee in valid_records
+        ]
+
+        existing_phones = await self.async_repository.get_existing_phones(
+            db, phones
+        )
+
+        return self._filter_duplicates(
+            valid_records, existing_phones, errors
+        )
+
+
+    def _filter_duplicates(
+        self, valid_records, existing_phones, errors
+    ):
+
         unique_records = []
         duplicate_count = 0
 
@@ -276,7 +490,77 @@ class EmployeeService:
                 continue
 
             existing_phones.add(phone)
-
             unique_records.append(employee)
 
-        return unique_records, duplicate_count # returns unique and duplicate counts
+        return unique_records, duplicate_count
+
+    def assign_manager(
+        self, db: Session, employee_id: int, manager_id: int
+        ):
+        employee = self.repository.get_by_id(db, employee_id)
+        manager = self.repository.get_by_id(db, manager_id)
+
+        if employee is None:
+            raise ValueError("Employee not found")
+
+        if manager is None:
+            raise ValueError("Manager not found")
+
+        if employee_id == manager_id:
+            raise ValueError("Employee cannot manage themselves")
+
+        if manager.user is None or not manager.user.is_active:
+            raise ValueError("Manager must have an active user account")
+
+        roles = {role.name for role in manager.user.roles}
+
+        if "manager" not in roles:
+            raise ValueError("Selected employee does not have Manager role")
+
+        # Prevent circular reporting relationships
+        current = manager
+        visited = set()
+
+        while current is not None:
+            if current.id == employee_id or current.id in visited:
+                raise ValueError("Circular reporting relationship")
+
+            visited.add(current.id)
+            current = current.manager
+
+        employee.manager_id = manager_id
+
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
+        db.refresh(employee)
+
+        return employee
+
+    def get_visible_employees(
+        self, db: Session, current_user: UserDB
+    ):
+        roles = {role.name for role in current_user.roles}
+
+        if roles.intersection({"admin", "hr"}):
+            return self.repository.get_all(db)
+
+        employee = self.repository.get_by_user_id(
+            db, current_user.id
+        )
+
+        if employee is None:
+            return []
+
+        if "manager" in roles:
+            return self.repository.get_team_members(
+                db, employee.id
+            )
+
+        if roles.intersection({"developer", "tester"}):
+            return [employee]
+
+        return []

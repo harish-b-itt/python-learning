@@ -1,13 +1,18 @@
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..services.task_service import TaskService
 from ..schemas.task_schema import TaskCreate, TaskUpdate, TaskResponse
+from ..models.db_user import UserDB
 
-#used to organize the path operations for shared parameters and specific paths like employees, tasks.
-#group related endpoints
+from .dependencies import (
+    require_roles,
+    check_employee_access,
+    check_task_access
+)
+
+
 router = APIRouter(tags=["Tasks"])
 service = TaskService()
 
@@ -20,8 +25,13 @@ service = TaskService()
 def assign_task(
     employee_id: int,
     task_data: TaskCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(
+        require_roles("admin", "manager")
+    )
 ):
+    check_employee_access(db, current_user, employee_id)
+
     try:
         return service.assign_task(
             db, employee_id, task_data.model_dump()
@@ -36,8 +46,15 @@ def assign_task(
 )
 def get_employee_tasks(
     employee_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(
+        require_roles("admin", "manager", "developer", "tester")
+    )
 ):
+    check_employee_access(
+        db, current_user, employee_id, allow_self=True
+    )
+
     try:
         return service.get_employee_tasks(db, employee_id)
     except ValueError as error:
@@ -48,8 +65,15 @@ def get_employee_tasks(
 def update_task(
     task_id: int,
     task_data: TaskUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(
+        require_roles("admin", "manager", "developer", "tester")
+    )
 ):
+    check_task_access(
+        db, current_user, task_id, allow_self=True
+    )
+
     try:
         return service.update_task_status(
             db, task_id, task_data.status
@@ -59,7 +83,15 @@ def update_task(
 
 
 @router.delete("/tasks/{task_id}")
-def delete_task(task_id: int, db: Session = Depends(get_db)):
+def delete_task(
+    task_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(
+        require_roles("admin", "manager")
+    )
+):
+    check_task_access(db, current_user, task_id)
+
     try:
         return service.delete_task(db, task_id)
     except ValueError as error:
