@@ -1,12 +1,16 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from ..database import get_db
-from ..services.task_service import TaskService
-from ..schemas.task_schema import TaskCreate, TaskUpdate, TaskResponse
-from ..models.db_user import UserDB
+from ...database import get_db
+from ...services.task_service import TaskService
+from ...schemas.task_schema import TaskCreate, TaskUpdate, TaskResponse
+from ...models.db_user import UserDB
 
-from .dependencies import (
+from employee_management.dependencies.auth import (
+    get_current_user
+)
+
+from employee_management.dependencies.permissions import (
     require_roles,
     check_employee_access,
     check_task_access

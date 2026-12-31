@@ -1,9 +1,10 @@
+import logging
 
 import csv
 import io
 import time
 import asyncio
-
+from typing import Callable
 from sqlalchemy.ext.asyncio import AsyncSession
 from ..repositories.async_employee_repository import AsyncEmployeeRepository
 from typing import BinaryIO
@@ -15,6 +16,9 @@ from ..repositories.user_repository import UserRepository
 from ..repositories.employee_repository import EmployeeRepository
 from ..schemas.employee_schema import EmployeeCreate
 #Buisness logic of application lives here
+
+logger = logging.getLogger(__name__)
+
 
 class EmployeeService:
 
@@ -37,7 +41,9 @@ class EmployeeService:
         return employee
 
     def add_employee(self, db: Session, employee_data: dict):
-        return self.repository.create(db, employee_data)
+        employee = self.repository.create(db, employee_data)
+        logger.info("Employee created | Employee ID=%s", employee.id)
+        return employee
 
     def update_employee(self, db: Session, employee_id: int, employee_data: dict):
         employee = self.repository.update(db, employee_id, employee_data)
@@ -45,6 +51,7 @@ class EmployeeService:
         if employee is None:
             raise ValueError("Employee not found")
 
+        logger.info("Employee updated | Employee ID=%s", employee_id)
         return employee
 
     def delete_employee(self, db: Session, employee_id: int):
@@ -53,6 +60,7 @@ class EmployeeService:
         if not deleted:
             raise ValueError("Employee not found")
 
+        logger.info("Employee deleted | Employee ID=%s", employee_id)
         return {"message": "Employee deleted successfully"}
     
 
@@ -95,14 +103,16 @@ class EmployeeService:
             raise ValueError("Account linking conflict") from exc
 
         db.refresh(employee)
+        logger.info("Employee account linked | Employee ID=%s | User ID=%s", employee_id, user_id)
 
         return employee
 
-    # async function which read the csv file concurrently usning the async keyword
+    # async function which read the csv file concurrently usning the async keyword.
     async def upload_csv_async(
         self, db: AsyncSession, file: BinaryIO
     ):
 
+        logger.info("CSV processing started | Mode=async")
         start_time = time.perf_counter()
 
         total_records = 0
@@ -221,6 +231,11 @@ class EmployeeService:
         else:
             status = "partial_success"
 
+        logger.info(
+            "CSV processing finished | Mode=async | Status=%s | Total=%s | Inserted=%s | Invalid=%s | Duplicates=%s | Duration=%.4fs",
+            status, total_records, inserted_records, invalid_records, duplicate_records, execution_time
+        )
+
         return {
             "status": status,
             "total_records": total_records,
@@ -237,9 +252,12 @@ class EmployeeService:
             "errors_truncated": failed_records > len(errors),
             "errors": errors
         }
-    # bathc processing core function for csv processing.
-    def upload_csv(self, db: Session, file: BinaryIO):
+    # bathc processing core function for csv processing. callback function for receivinf the processed, invalid and duplicate reocrds
+    def upload_csv(self, db: Session, file: BinaryIO,
+        progress_callback: Callable[[int, int, int], None] | None = None
+    ):
 
+        logger.info("CSV processing started | Mode=sync")
         start_time = time.perf_counter() # performance timer
 
         total_records = 0
@@ -303,6 +321,13 @@ class EmployeeService:
                             db, unique_records
                         )
                     )
+                
+                if progress_callback is not None:
+                    progress_callback(
+                        total_records,
+                        invalid_records,
+                        duplicate_records
+                    )
 
                 if total_records == 0:
                     raise ValueError(
@@ -344,6 +369,11 @@ class EmployeeService:
 
         else:
             status = "partial_success"
+
+        logger.info(
+            "CSV processing finished | Mode=sync | Status=%s | Total=%s | Inserted=%s | Invalid=%s | Duplicates=%s | Duration=%.4fs",
+            status, total_records, inserted_records, invalid_records, duplicate_records, execution_time
+        )
 
         return {
             "status": status,
@@ -537,6 +567,7 @@ class EmployeeService:
             raise
 
         db.refresh(employee)
+        logger.info("Manager assigned | Employee ID=%s | Manager ID=%s", employee_id, manager_id)
 
         return employee
 

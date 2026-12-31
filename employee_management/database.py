@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 # database_type+driver://username:password@host:port/database_name
-# DATABASE_URL = "postgresql+psycopg://postgres:Harish#45@localhost:5432/employee_management_db"
+# DATABASE_URL = "postgresql+psycopg://USERNAME:PASSWORD@localhost:5432/employee_management_db"
 DATABASE_URL = settings.database_url
 # creates an connection with pool so whenever we need we can perform action manages the DB Connection
 engine = create_engine(DATABASE_URL)

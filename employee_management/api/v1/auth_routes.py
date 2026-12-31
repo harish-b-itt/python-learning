@@ -4,22 +4,29 @@ from fastapi import (
     HTTPException,
     status
 )
-from .dependencies import require_roles
 from sqlalchemy.orm import Session
-from .dependencies import get_current_user
-from ..models.db_user import UserDB
-from ..database import get_db
-from ..schemas.user_schema import UserCreate, UserResponse
-from ..services.auth_service import AuthService
-from ..core.exceptions import DuplicateUserError
-from ..core.security import create_access_token
-from ..core.config import settings
-from ..schemas.user_schema import UserLogin, LoginResponse
-from ..core.exceptions import InvalidCredentialsError
-from ..services.token_service import TokenService
-from ..schemas.user_schema import (
+from ...models.db_user import UserDB
+from ...database import get_db
+from ...schemas.user_schema import UserCreate, UserResponse
+from ...services.auth_service import AuthService
+from ...core.exceptions import DuplicateUserError
+from ...core.security import create_access_token
+from ...core.config import settings
+from ...schemas.user_schema import UserLogin, LoginResponse
+from ...core.exceptions import InvalidCredentialsError
+from ...services.token_service import TokenService
+from ...schemas.user_schema import (
     TokenResponse,
     RefreshTokenRequest
+)
+from employee_management.dependencies.auth import (
+    get_current_user
+)
+
+from employee_management.dependencies.permissions import (
+    require_roles,
+    check_employee_access,
+    check_task_access
 )
 
 router = APIRouter(

@@ -1,53 +1,62 @@
+import shutil
+from pathlib import Path
+from uuid import uuid4
 
+from fastapi import BackgroundTasks
+from ...schemas.upload_job_schema import UploadJobResponse
+from ...services.upload_job_service import UploadJobService
+from ...models.db_user import UserDB
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 from fastapi import UploadFile, File
-from .dependencies import require_roles
-from ..database import get_db
-from ..services.employee_service import EmployeeService
-from ..schemas.employee_schema import (
+from ...database import get_db
+from ...services.employee_service import EmployeeService
+from ...schemas.employee_schema import (
     EmployeeCreate,
     EmployeeUpdate,
     EmployeeResponse
 )
-from ..schemas.employee_schema import (
+from ...schemas.employee_schema import (
     ManagerAssignment,
     ManagerAssignmentResponse
 )
-from ..schemas.employee_schema import (
+from ...schemas.employee_schema import (
     EmployeeUserLink,
     EmployeeLinkResponse
 )
-from ..models.db_user import UserDB
-from ..schemas.employee_schema import EmployeePublicResponse
-from .dependencies import require_roles, check_employee_access
-from .dependencies import get_current_user
+from ...models.db_user import UserDB
+from ...schemas.employee_schema import EmployeePublicResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from ..database import get_async_db
+from ...database import get_async_db
 from sqlalchemy.exc import SQLAlchemyError
+from employee_management.dependencies.auth import (
+    get_current_user
+)
+
+from employee_management.dependencies.permissions import (
+    require_roles,
+    check_employee_access,
+    check_task_access
+)
 
 #used to organize the path operations for shared parameters and specific paths like employees, tasks.
 #group related endpoints
 router = APIRouter(prefix="/employees", tags=["Employees"])
 service = EmployeeService()
 MAX_FILE_SIZE = 10 * 1024 * 1024 # maximum csv file size should be uploaded not more than that
+upload_job_service = UploadJobService()
 
+UPLOAD_DIR = (
+    Path(__file__).resolve().parents[1]
+    / "temporary_uploads"
+)
 
-@router.get("/", response_model=list[EmployeeResponse])
-def get_employees(db: Session = Depends(get_db)):
-    return service.get_employees(db)
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 # Query parameters are often used for filtering, sorting, searching and pagination. which comes after ?
 # path parameter {employee_id} used bu the func definition and binded to the employee_id param.
 # calls the get_db() and gets the session and supplies to the endpoint(Dependency injection)
-@router.get("/{employee_id}", response_model=EmployeeResponse)
-def get_employee(employee_id: int, db: Session = Depends(get_db)):
-    try:
-        return service.get_employee(db, employee_id)
-    except ValueError as error:
-        raise HTTPException(status_code=404, detail=str(error)) # Custom HTTP Exception used to tell the client or the user sie with proper msg.
-
 
 @router.post("/", response_model=EmployeeResponse, status_code=201)
 def create_employee(
@@ -120,6 +129,8 @@ async def upload_employee_csv_async(
             status_code=500,
             detail="Database error during CSV upload"
         )
+    
+
 
 # uses the library for reading the file and then 
 @router.post("/upload-csv")
@@ -165,6 +176,91 @@ def upload_employees_csv(
             status_code=500,
             detail="Database error. CSV import rolled back."
         )
+
+@router.post(
+    "/upload-csv-background",
+    status_code=202
+)
+def upload_csv_background(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(
+        require_roles("admin", "hr")
+    )
+):
+
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only CSV files are allowed"
+        )
+
+    if file.size is not None and file.size > 10 * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail="File size must not exceed 10 MB"
+        )
+
+    file_path = UPLOAD_DIR / f"{uuid4().hex}.csv"
+
+    try:
+        file.file.seek(0)
+
+        with open(file_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+
+        job_id = upload_job_service.create_job(
+            db,
+            current_user.id,
+            file.filename
+        )
+
+        background_tasks.add_task(
+            upload_job_service.process_csv,
+            job_id,
+            str(file_path)
+        )
+
+        return {
+            "message": "CSV upload accepted for processing",
+            "job_id": job_id,
+            "status": "pending"
+        }
+
+    except Exception:
+        file_path.unlink(missing_ok=True)
+        raise
+
+@router.get(
+    "/upload-jobs/{job_id}",
+    response_model=UploadJobResponse
+)
+def get_upload_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(
+        require_roles("admin", "hr")
+    )
+):
+
+    job = upload_job_service.get_job(db, job_id)
+
+    if job is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Upload job not found"
+        )
+
+    roles = {role.name for role in current_user.roles}
+
+    if "admin" not in roles and job.user_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot access this upload job"
+        )
+
+    return job
 
 @router.patch(
     "/{employee_id}/link-user",

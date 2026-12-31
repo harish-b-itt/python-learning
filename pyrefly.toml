@@ -1,0 +1,2 @@
+project-includes = ["employee_management/**/*.py"]
+search-path = ["."]

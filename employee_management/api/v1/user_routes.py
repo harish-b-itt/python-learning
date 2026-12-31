@@ -1,11 +1,19 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from ..database import get_db
-from ..models.db_user import UserDB
-from ..schemas.user_schema import UserRoleUpdate, UserResponse
-from ..services.user_service import UserService
-from .dependencies import require_roles
+from ...database import get_db
+from ...models.db_user import UserDB
+from ...schemas.user_schema import UserRoleUpdate, UserResponse
+from ...services.user_service import UserService
+from employee_management.dependencies.auth import (
+    get_current_user
+)
+
+from employee_management.dependencies.permissions import (
+    require_roles,
+    check_employee_access,
+    check_task_access
+)
 
 
 router = APIRouter(prefix="/users", tags=["Users"])

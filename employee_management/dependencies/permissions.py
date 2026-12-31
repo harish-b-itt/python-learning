@@ -1,3 +1,4 @@
+import logging
 import jwt
 
 from fastapi import Depends, HTTPException
@@ -9,37 +10,13 @@ from ..core.security import decode_access_token
 from ..repositories.user_repository import UserRepository
 from ..models.db_user import UserDB
 from ..models.db_task import TaskDB
+from .auth import get_current_user
+logger = logging.getLogger(__name__)
 
 # bearer header from the request header
 bearer_scheme = HTTPBearer(auto_error=False)
 user_repository = UserRepository()
 
-
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    db: Session = Depends(get_db)
-) -> UserDB:
-
-    unauthorized = HTTPException(
-        status_code=401,
-        detail="Invalid or expired access token",
-        headers={"WWW-Authenticate": "Bearer"}
-    )
-
-    if credentials is None:
-        raise unauthorized
-
-    try:
-        user_id = decode_access_token(credentials.credentials)
-    except jwt.InvalidTokenError as exc:
-        raise unauthorized from exc
-
-    user = user_repository.get_by_id(db, user_id)
-
-    if user is None or not user.is_active:
-        raise unauthorized
-
-    return user
 
 # variable length argument
 def require_roles(*allowed_roles: str):
@@ -51,6 +28,7 @@ def require_roles(*allowed_roles: str):
         user_roles = {role.name for role in current_user.roles}
 
         if not user_roles.intersection(allowed_roles):
+            logger.warning("Permission denied | User ID=%s | Required roles=%s", current_user.id, allowed_roles)
             raise HTTPException(
                 status_code=403,
                 detail="Insufficient permissions"
@@ -87,6 +65,7 @@ def check_employee_access(
     )
 
     if current_employee is None:
+        logger.warning("Employee access denied | No linked profile | User ID=%s", current_user.id)
         raise HTTPException(
             status_code=403,
             detail="No linked employee profile"
@@ -105,6 +84,7 @@ def check_employee_access(
     ):
         return
 
+    logger.warning("Employee access denied | User ID=%s | Employee ID=%s", current_user.id, employee_id)
     raise HTTPException(
         status_code=403,
         detail="You cannot access this employee's resources"

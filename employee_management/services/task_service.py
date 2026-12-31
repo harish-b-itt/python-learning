@@ -1,8 +1,12 @@
+import logging
 
 from sqlalchemy.orm import Session
 
 from ..repositories.task_repository import TaskRepository
 from ..repositories.employee_repository import EmployeeRepository
+
+
+logger = logging.getLogger(__name__)
 
 
 class TaskService:
@@ -17,7 +21,9 @@ class TaskService:
         if employee is None:
             raise ValueError("Employee not found")
 
-        return self.repository.create(db, employee_id, task_data)
+        task = self.repository.create(db, employee_id, task_data)
+        logger.info("Task assigned | Employee ID=%s | Task ID=%s", employee_id, task.id)
+        return task
 
     def get_employee_tasks(self, db: Session, employee_id: int):
         employee = self.employee_repository.get_by_id(db, employee_id)
@@ -33,6 +39,7 @@ class TaskService:
         if task is None:
             raise ValueError("Task not found")
 
+        logger.info("Task status updated | Task ID=%s | Status=%s", task_id, status)
         return task
 
     def delete_task(self, db: Session, task_id: int):
@@ -41,4 +48,5 @@ class TaskService:
         if not deleted:
             raise ValueError("Task not found")
 
+        logger.info("Task deleted | Task ID=%s", task_id)
         return {"message": "Task deleted successfully"}

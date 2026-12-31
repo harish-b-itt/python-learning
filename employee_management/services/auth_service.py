@@ -1,29 +1,40 @@
+import logging
+
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from ..models.db_user import UserDB, UserRole
-from ..schemas.user_schema import UserCreate
+from ..schemas.user_schema import UserCreate, UserLogin
 from ..repositories.user_repository import UserRepository
-from ..core.security import hash_password
-from ..core.exceptions import DuplicateUserError
-from ..schemas.user_schema import UserLogin
-from ..core.security import verify_password, DUMMY_PASSWORD_HASH
-from ..core.exceptions import InvalidCredentialsError
+from ..core.security import (
+    hash_password,
+    verify_password,
+    DUMMY_PASSWORD_HASH
+)
+from ..core.exceptions import (
+    DuplicateUserError,
+    InvalidCredentialsError
+)
+
+logger = logging.getLogger(__name__)
+
 
 class AuthService:
 
     def __init__(self):
         self.repository = UserRepository()
 
-
     def register(
         self, db: Session, user_data: UserCreate
     ) -> UserDB:
 
-        # duplicate validation if not exists it will be returning none
         if self.repository.get_by_username(
             db, user_data.username
         ):
+            logger.warning(
+                "Registration rejected | Duplicate username"
+            )
+
             raise DuplicateUserError(
                 "Username already exists"
             )
@@ -31,11 +42,14 @@ class AuthService:
         if self.repository.get_by_email(
             db, user_data.email
         ):
+            logger.warning(
+                "Registration rejected | Duplicate email"
+            )
+
             raise DuplicateUserError(
                 "Email already exists"
             )
 
-        # get the password which is hadhed by again rehashing it 
         hashed_password = hash_password(
             user_data.password.get_secret_value()
         )
@@ -53,11 +67,16 @@ class AuthService:
 
         except IntegrityError as exc:
             db.rollback()
-            # checks for postgrSQL unique contraint viaolation and handled by us using custom logic
+
             if getattr(exc.orig, "sqlstate", None) == "23505":
+
+                logger.warning(
+                    "Registration rejected | Unique constraint violation"
+                )
+
                 raise DuplicateUserError(
                     "Username or email already exists"
-                ) from exc # defines to use the exisitng execption as a cause 
+                ) from exc
 
             raise
 
@@ -67,10 +86,17 @@ class AuthService:
 
         db.refresh(user)
 
+        logger.info(
+            "User registered successfully | User ID=%s",
+            user.id
+        )
+
         return user
 
+    def login(
+        self, db: Session, user_data: UserLogin
+    ) -> UserDB:
 
-    def login(self, db: Session, user_data: UserLogin) -> UserDB:
         user = self.repository.get_by_username(
             db, user_data.username
         )
@@ -84,9 +110,31 @@ class AuthService:
             stored_hash
         )
 
+        if not user:
+            logger.warning(
+                "Login failed | User not found"
+            )
+
+        elif not password_valid:
+            logger.warning(
+                "Login failed | Invalid password | User ID=%s",
+                user.id
+            )
+
+        elif not user.is_active:
+            logger.warning(
+                "Login rejected | Inactive user | User ID=%s",
+                user.id
+            )
+
         if not user or not password_valid or not user.is_active:
             raise InvalidCredentialsError(
                 "Invalid username or password"
             )
+
+        logger.info(
+            "Credentials validated | User ID=%s",
+            user.id
+        )
 
         return user
